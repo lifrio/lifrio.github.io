@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>라이프리오 관리자</title>
+<!--
+  라이프리오 관리자 페이지 (2026-12-19 · Migration 097)
+  · 공지사항 / 이벤트 안내 / 행사신청(구글폼 링크) 글 작성·수정·삭제 + 사진 업로드
+  · 출석판 보상·기간 수정
+  · 로그인: 앱과 같은 Supabase 계정(이메일·비밀번호) · app_admins 에 등록된 계정만 저장 가능 (DB 정책으로 강제)
+  · 아래 SUPABASE_URL / ANON_KEY 는 앱에 들어 있는 공개 키와 같음 (권한은 DB 정책이 막음)
+-->
+<style>
+  :root { --cream:#FAF9F5; --coral:#CC785C; --ink:#141413; --body:#3D3D3A; --line:#E7E3DA; --muted:#8A877F; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; background:var(--cream); color:var(--body); }
+  header { display:flex; align-items:center; justify-content:space-between; padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:18px; color:var(--ink); }
+  main { max-width: 920px; margin: 0 auto; padding: 24px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  .tabs { display:flex; gap:6px; margin-bottom:16px; flex-wrap:wrap; }
+  .tabs button { border:1px solid var(--line); background:#fff; padding:9px 14px; border-radius:999px; cursor:pointer; font-weight:700; color:var(--body); }
+  .tabs button.on { background:var(--coral); border-color:var(--coral); color:#fff; }
+  label { display:block; font-size:12px; font-weight:700; color:var(--muted); margin:10px 0 4px; }
+  input[type=text], input[type=url], input[type=email], input[type=password], input[type=number], input[type=date], input[type=datetime-local], textarea, select {
+    width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:10px; font-size:14px; font-family:inherit; background:#fff;
+  }
+  textarea { min-height: 140px; resize: vertical; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row > * { flex:1; min-width: 160px; }
+  .btn { border:0; background:var(--coral); color:#fff; padding:10px 16px; border-radius:10px; font-weight:800; cursor:pointer; }
+  .btn.ghost { background:#fff; color:var(--body); border:1px solid var(--line); }
+  .btn.danger { background:#fff; color:#C0392B; border:1px solid #E8C4BF; }
+  .btn:disabled { opacity:.5; cursor:default; }
+  .list-item { display:flex; align-items:center; gap:12px; padding:12px 0; border-top:1px solid var(--line); }
+  .list-item:first-child { border-top:0; }
+  .list-item img { width:56px; height:42px; object-fit:cover; border-radius:6px; background:var(--cream); }
+  .grow { flex:1; min-width:0; }
+  .title { font-weight:800; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .meta { font-size:12px; color:var(--muted); margin-top:2px; }
+  .pill { font-size:11px; font-weight:800; padding:2px 7px; border-radius:999px; background:var(--cream); color:var(--muted); margin-right:4px; }
+  .pill.on { background:#E7F5EA; color:#2E7D4F; }
+  .check { display:flex; align-items:center; gap:6px; font-size:14px; margin-top:10px; }
+  .preview { max-width: 260px; border-radius:10px; margin-top:8px; display:block; }
+  table { border-collapse: collapse; width:100%; font-size:13px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px; text-align:left; }
+  td input { padding:6px 8px; }
+  .msg { font-size:13px; margin-top:10px; }
+  .msg.err { color:#C0392B; } .msg.ok { color:#2E7D4F; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>라이프리오 관리자</h1>
+  <div id="who" class="meta"></div>
+</header>
+<main>
+  <!-- 로그인 -->
+  <section id="loginView" class="card hidden">
+    <h2 style="margin-top:0">관리자 로그인</h2>
+    <p class="meta">앱에서 쓰는 라이프리오 계정(이메일)으로 로그인하세요. 관리자로 등록된 계정만 글을 저장할 수 있어요.</p>
+    <label>이메일</label><input id="email" type="email" autocomplete="username" />
+    <label>비밀번호</label><input id="password" type="password" autocomplete="current-password" />
+    <div style="margin-top:14px"><button class="btn" id="loginBtn">로그인</button></div>
+    <div id="loginMsg" class="msg"></div>
+  </section>
+
+  <!-- 본문 -->
+  <section id="appView" class="hidden">
+    <div class="tabs">
+      <button data-tab="notice" class="on">공지사항</button>
+      <button data-tab="event">이벤트 안내</button>
+      <button data-tab="offline">행사신청</button>
+      <button data-tab="boards">출석판</button>
+    </div>
+
+    <div id="postsPane">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <strong id="listTitle">공지사항</strong>
+          <button class="btn" id="newPostBtn">+ 새 글</button>
+        </div>
+        <div id="postList" style="margin-top:8px"></div>
+      </div>
+
+      <div class="card hidden" id="postForm">
+        <strong id="formTitle">새 글</strong>
+        <label>제목</label><input id="f_title" type="text" />
+        <label>본문</label><textarea id="f_body"></textarea>
+        <label>사진 (올리면 자동으로 주소가 들어가요)</label>
+        <input id="f_file" type="file" accept="image/*" />
+        <input id="f_image" type="url" placeholder="또는 이미지 주소" style="margin-top:6px" />
+        <img id="f_preview" class="preview hidden" alt="" />
+        <div id="linkFields">
+          <label>링크 (행사신청 = 구글폼 주소)</label><input id="f_link" type="url" placeholder="https://forms.gle/..." />
+          <label>버튼 이름</label><input id="f_link_label" type="text" placeholder="신청하기" />
+        </div>
+        <div class="row">
+          <div><label>노출 시작 (비우면 바로)</label><input id="f_start" type="datetime-local" /></div>
+          <div><label>노출 종료 (비우면 계속)</label><input id="f_end" type="datetime-local" /></div>
+          <div><label>정렬 순서 (작을수록 위)</label><input id="f_order" type="number" value="0" /></div>
+        </div>
+        <div class="check"><input id="f_pinned" type="checkbox" /> <span>맨 위 고정</span></div>
+        <div class="check"><input id="f_published" type="checkbox" checked /> <span>앱에 공개</span></div>
+        <div style="margin-top:14px; display:flex; gap:8px">
+          <button class="btn" id="savePostBtn">저장</button>
+          <button class="btn ghost" id="cancelPostBtn">취소</button>
+          <span style="flex:1"></span>
+          <button class="btn danger hidden" id="deletePostBtn">삭제</button>
+        </div>
+        <div id="postMsg" class="msg"></div>
+      </div>
+    </div>
+
+    <div id="boardsPane" class="hidden">
+      <div class="card">
+        <strong>출석판</strong>
+        <p class="meta">보상은 칸(일차)마다 CP 와 무료 다이아를 넣어요. 저장하면 앱에 바로 반영돼요. 이미 찍힌 도장은 그대로 남아요.</p>
+        <div id="boardList"></div>
+      </div>
+      <div class="card hidden" id="boardForm">
+        <strong id="boardFormTitle"></strong>
+        <label>이름</label><input id="b_title" type="text" />
+        <label>설명</label><input id="b_desc" type="text" />
+        <div class="row">
+          <div><label>규칙</label>
+            <select id="b_rule"><option value="cumulative">누적 (빠진 날 넘어감)</option><option value="consecutive">연속 (빠지면 처음부터)</option></select>
+          </div>
+          <div><label>칸 수 (일)</label><input id="b_days" type="number" min="1" max="60" /></div>
+          <div><label>시작일 (비우면 상시)</label><input id="b_start" type="date" /></div>
+          <div><label>종료일 (비우면 상시)</label><input id="b_end" type="date" /></div>
+        </div>
+        <div class="check"><input id="b_active" type="checkbox" /> <span>사용 중</span></div>
+        <div class="check"><input id="b_popup" type="checkbox" /> <span>앱 접속 시 팝업</span></div>
+        <label>보상</label>
+        <table><thead><tr><th>일차</th><th>CP</th><th>무료 다이아</th></tr></thead><tbody id="b_rewards"></tbody></table>
+        <div style="margin-top:14px; display:flex; gap:8px">
+          <button class="btn" id="saveBoardBtn">저장</button>
+          <button class="btn ghost" id="cancelBoardBtn">닫기</button>
+        </div>
+        <div id="boardMsg" class="msg"></div>
+      </div>
+    </div>
+
+    <div style="text-align:right"><button class="btn ghost" id="logoutBtn">로그아웃</button></div>
+  </section>
+</main>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const SUPABASE_URL = 'https://hxkqxisfaqfdjivqpfgi.supabase.co';
+const ANON_KEY = 'sb_publishable_TyqhZoew7SLaItlqIqTkMw_gxkPUu_y';
+const sb = createClient(SUPABASE_URL, ANON_KEY);
+
+const $ = (id) => document.getElementById(id);
+const KIND_LABEL = { notice: '공지사항', event: '이벤트 안내', offline: '행사신청' };
+let tab = 'notice';
+let editingId = null;
+let editingBoard = null;
+
+function msg(el, text, ok) { el.textContent = text || ''; el.className = 'msg ' + (ok ? 'ok' : 'err'); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
+function toLocalInput(iso) { if (!iso) return ''; const d = new Date(iso); const p = (n) => String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; }
+function fromLocalInput(v) { return v ? new Date(v).toISOString() : null; }
+
+async function boot() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { $('loginView').classList.remove('hidden'); $('appView').classList.add('hidden'); $('who').textContent = ''; return; }
+  const { data: isAdmin } = await sb.rpc('is_app_admin');
+  $('who').textContent = session.user.email + (isAdmin ? ' · 관리자' : ' · 관리자 아님');
+  if (!isAdmin) {
+    $('loginView').classList.remove('hidden');
+    msg($('loginMsg'), '이 계정은 관리자로 등록돼 있지 않아요. SQL Editor 에서 app_admins 에 등록해 주세요.');
+    return;
+  }
+  $('loginView').classList.add('hidden');
+  $('appView').classList.remove('hidden');
+  showTab(tab);
+}
+
+$('loginBtn').onclick = async () => {
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) return msg($('loginMsg'), '로그인 실패: ' + error.message);
+  $('password').value = '';
+  boot();
+};
+$('logoutBtn').onclick = async () => { await sb.auth.signOut(); boot(); };
+
+document.querySelectorAll('.tabs button').forEach((b) => {
+  b.onclick = () => { document.querySelectorAll('.tabs button').forEach((x) => x.classList.remove('on')); b.classList.add('on'); showTab(b.dataset.tab); };
+});
+
+function showTab(t) {
+  tab = t;
+  const isBoards = t === 'boards';
+  $('postsPane').classList.toggle('hidden', isBoards);
+  $('boardsPane').classList.toggle('hidden', !isBoards);
+  $('postForm').classList.add('hidden');
+  $('boardForm').classList.add('hidden');
+  if (isBoards) loadBoards(); else { $('listTitle').textContent = KIND_LABEL[t]; loadPosts(); }
+}
+
+// ── 글 ──────────────────────────────────────────────
+async function loadPosts() {
+  const { data, error } = await sb.from('app_posts').select('*').eq('kind', tab)
+    .order('is_pinned', { ascending: false }).order('display_order').order('created_at', { ascending: false });
+  const box = $('postList');
+  if (error) { box.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+  if (!data.length) { box.innerHTML = '<div class="meta">아직 글이 없어요.</div>'; return; }
+  box.innerHTML = data.map((p) => `
+    <div class="list-item">
+      ${p.image_url ? `<img src="${esc(p.image_url)}" alt="">` : ''}
+      <div class="grow">
+        <div class="title">${esc(p.title)}</div>
+        <div class="meta">
+          <span class="pill ${p.is_published ? 'on' : ''}">${p.is_published ? '공개' : '비공개'}</span>
+          ${p.is_pinned ? '<span class="pill">고정</span>' : ''}
+          ${esc((p.created_at || '').slice(0,10))}
+          ${p.ends_at ? ' · ~' + esc(p.ends_at.slice(0,10)) : ''}
+        </div>
+      </div>
+      <button class="btn ghost" data-edit="${p.id}">수정</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-edit]').forEach((b) => { b.onclick = () => openPost(data.find((x) => x.id === b.dataset.edit)); });
+}
+
+function openPost(p) {
+  editingId = p?.id ?? null;
+  $('formTitle').textContent = p ? '글 수정' : `새 ${KIND_LABEL[tab]}`;
+  $('f_title').value = p?.title ?? '';
+  $('f_body').value = p?.body ?? '';
+  $('f_image').value = p?.image_url ?? '';
+  $('f_file').value = '';
+  $('f_link').value = p?.link_url ?? '';
+  $('f_link_label').value = p?.link_label ?? (tab === 'offline' ? '신청하기' : '');
+  $('f_start').value = toLocalInput(p?.starts_at);
+  $('f_end').value = toLocalInput(p?.ends_at);
+  $('f_order').value = p?.display_order ?? 0;
+  $('f_pinned').checked = !!p?.is_pinned;
+  $('f_published').checked = p ? !!p.is_published : true;
+  $('deletePostBtn').classList.toggle('hidden', !p);
+  updatePreview();
+  msg($('postMsg'), '');
+  $('postForm').classList.remove('hidden');
+  $('postForm').scrollIntoView({ behavior: 'smooth' });
+}
+function updatePreview() {
+  const url = $('f_image').value.trim();
+  $('f_preview').classList.toggle('hidden', !url);
+  if (url) $('f_preview').src = url;
+}
+$('f_image').oninput = updatePreview;
+$('newPostBtn').onclick = () => openPost(null);
+$('cancelPostBtn').onclick = () => $('postForm').classList.add('hidden');
+
+$('f_file').onchange = async () => {
+  const file = $('f_file').files[0];
+  if (!file) return;
+  msg($('postMsg'), '사진 올리는 중…', true);
+  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
+  const path = `${tab}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error } = await sb.storage.from('app-posts').upload(path, file, { contentType: file.type, upsert: false });
+  if (error) return msg($('postMsg'), '사진 업로드 실패: ' + error.message);
+  const { data } = sb.storage.from('app-posts').getPublicUrl(path);
+  $('f_image').value = data.publicUrl;
+  updatePreview();
+  msg($('postMsg'), '사진 올림 완료', true);
+};
+
+$('savePostBtn').onclick = async () => {
+  const row = {
+    kind: tab,
+    title: $('f_title').value.trim(),
+    body: $('f_body').value.trim() || null,
+    image_url: $('f_image').value.trim() || null,
+    link_url: $('f_link').value.trim() || null,
+    link_label: $('f_link_label').value.trim() || null,
+    starts_at: fromLocalInput($('f_start').value),
+    ends_at: fromLocalInput($('f_end').value),
+    display_order: Number($('f_order').value || 0),
+    is_pinned: $('f_pinned').checked,
+    is_published: $('f_published').checked,
+    updated_at: new Date().toISOString(),
+  };
+  if (!row.title) return msg($('postMsg'), '제목을 입력해 주세요.');
+  if (tab === 'offline' && !row.link_url) return msg($('postMsg'), '행사신청 글에는 구글폼 링크가 필요해요.');
+  const q = editingId ? sb.from('app_posts').update(row).eq('id', editingId) : sb.from('app_posts').insert(row);
+  const { error } = await q;
+  if (error) return msg($('postMsg'), '저장 실패: ' + error.message);
+  msg($('postMsg'), '저장했어요. 앱에서 새로고침하면 보여요.', true);
+  $('postForm').classList.add('hidden');
+  loadPosts();
+};
+
+$('deletePostBtn').onclick = async () => {
+  if (!editingId || !confirm('이 글을 삭제할까요? 되돌릴 수 없어요.')) return;
+  const { error } = await sb.from('app_posts').delete().eq('id', editingId);
+  if (error) return msg($('postMsg'), '삭제 실패: ' + error.message);
+  $('postForm').classList.add('hidden');
+  loadPosts();
+};
+
+// ── 출석판 ──────────────────────────────────────────
+async function loadBoards() {
+  const { data, error } = await sb.from('attendance_boards').select('*').order('display_order');
+  const box = $('boardList');
+  if (error) { box.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+  box.innerHTML = data.map((b) => `
+    <div class="list-item">
+      <div class="grow">
+        <div class="title">${esc(b.title)}</div>
+        <div class="meta">
+          <span class="pill ${b.is_active ? 'on' : ''}">${b.is_active ? '사용 중' : '꺼짐'}</span>
+          ${b.rule === 'consecutive' ? '연속' : '누적'} ${b.cycle_days}일
+          ${b.starts_on ? ' · ' + esc(b.starts_on) + ' ~ ' + esc(b.ends_on || '') : ' · 상시'}
+        </div>
+      </div>
+      <button class="btn ghost" data-board="${esc(b.id)}">수정</button>
+    </div>`).join('');
+  box.querySelectorAll('[data-board]').forEach((btn) => { btn.onclick = () => openBoard(data.find((x) => x.id === btn.dataset.board)); });
+}
+
+function renderRewardRows(days, rewards) {
+  const byDay = Object.fromEntries((rewards || []).map((r) => [r.day, r]));
+  $('b_rewards').innerHTML = Array.from({ length: days }, (_, i) => {
+    const d = i + 1, r = byDay[d] || { cp: 0, free_dia: 0 };
+    return `<tr><td>${d}일</td><td><input type="number" min="0" data-cp="${d}" value="${r.cp || 0}"></td><td><input type="number" min="0" data-dia="${d}" value="${r.free_dia || 0}"></td></tr>`;
+  }).join('');
+}
+function readRewards() {
+  const days = Number($('b_days').value || 0);
+  return Array.from({ length: days }, (_, i) => {
+    const d = i + 1;
+    const cp = Number(document.querySelector(`[data-cp="${d}"]`)?.value || 0);
+    const dia = Number(document.querySelector(`[data-dia="${d}"]`)?.value || 0);
+    return { day: d, cp: Math.max(0, cp), free_dia: Math.max(0, dia) };
+  });
+}
+function openBoard(b) {
+  editingBoard = b;
+  $('boardFormTitle').textContent = `출석판 수정 · ${b.id}`;
+  $('b_title').value = b.title; $('b_desc').value = b.description || '';
+  $('b_rule').value = b.rule; $('b_days').value = b.cycle_days;
+  $('b_start').value = b.starts_on || ''; $('b_end').value = b.ends_on || '';
+  $('b_active').checked = b.is_active; $('b_popup').checked = b.popup_on_open;
+  renderRewardRows(b.cycle_days, b.rewards);
+  msg($('boardMsg'), '');
+  $('boardForm').classList.remove('hidden');
+  $('boardForm').scrollIntoView({ behavior: 'smooth' });
+}
+$('b_days').oninput = () => renderRewardRows(Number($('b_days').value || 0), readRewards());
+$('cancelBoardBtn').onclick = () => $('boardForm').classList.add('hidden');
+$('saveBoardBtn').onclick = async () => {
+  if (!editingBoard) return;
+  const days = Number($('b_days').value || 0);
+  if (days < 1 || days > 60) return msg($('boardMsg'), '칸 수는 1~60 이에요.');
+  const row = {
+    title: $('b_title').value.trim(), description: $('b_desc').value.trim() || null,
+    rule: $('b_rule').value, cycle_days: days,
+    starts_on: $('b_start').value || null, ends_on: $('b_end').value || null,
+    is_active: $('b_active').checked, popup_on_open: $('b_popup').checked,
+    rewards: readRewards(), updated_at: new Date().toISOString(),
+  };
+  const { error } = await sb.from('attendance_boards').update(row).eq('id', editingBoard.id);
+  if (error) return msg($('boardMsg'), '저장 실패: ' + error.message);
+  msg($('boardMsg'), '저장했어요.', true);
+  loadBoards();
+};
+
+sb.auth.onAuthStateChange(() => {});
+boot();
+</script>
+</body>
+</html>
