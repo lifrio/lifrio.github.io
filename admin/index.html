@@ -105,6 +105,7 @@
         </div>
         <div class="check"><input id="f_pinned" type="checkbox" /> <span>맨 위 고정</span></div>
         <div class="check"><input id="f_published" type="checkbox" checked /> <span>앱에 공개</span></div>
+        <div class="check"><input id="f_popup" type="checkbox" /> <span>앱 접속 시 팝업으로 띄우기 (사용자가 '오늘 하루 보지 않기' 가능)</span></div>
         <div style="margin-top:14px; display:flex; gap:8px">
           <button class="btn" id="savePostBtn">저장</button>
           <button class="btn ghost" id="cancelPostBtn">취소</button>
@@ -219,6 +220,7 @@ async function loadPosts() {
         <div class="meta">
           <span class="pill ${p.is_published ? 'on' : ''}">${p.is_published ? '공개' : '비공개'}</span>
           ${p.is_pinned ? '<span class="pill">고정</span>' : ''}
+          ${p.popup_on_open ? '<span class="pill on">팝업</span>' : ''}
           ${esc((p.created_at || '').slice(0,10))}
           ${p.ends_at ? ' · ~' + esc(p.ends_at.slice(0,10)) : ''}
         </div>
@@ -242,6 +244,7 @@ function openPost(p) {
   $('f_order').value = p?.display_order ?? 0;
   $('f_pinned').checked = !!p?.is_pinned;
   $('f_published').checked = p ? !!p.is_published : true;
+  $('f_popup').checked = !!p?.popup_on_open;
   $('deletePostBtn').classList.toggle('hidden', !p);
   updatePreview();
   msg($('postMsg'), '');
@@ -284,13 +287,17 @@ $('savePostBtn').onclick = async () => {
     display_order: Number($('f_order').value || 0),
     is_pinned: $('f_pinned').checked,
     is_published: $('f_published').checked,
+    popup_on_open: $('f_popup').checked,
     updated_at: new Date().toISOString(),
   };
   if (!row.title) return msg($('postMsg'), '제목을 입력해 주세요.');
   if (tab === 'offline' && !row.link_url) return msg($('postMsg'), '행사신청 글에는 구글폼 링크가 필요해요.');
   const q = editingId ? sb.from('app_posts').update(row).eq('id', editingId) : sb.from('app_posts').insert(row);
   const { error } = await q;
-  if (error) return msg($('postMsg'), '저장 실패: ' + error.message);
+  if (error) {
+    if (String(error.message).includes('popup_on_open')) return msg($('postMsg'), '저장 실패: 팝업 기능용 SQL(098)을 먼저 실행해 주세요.');
+    return msg($('postMsg'), '저장 실패: ' + error.message);
+  }
   msg($('postMsg'), '저장했어요. 앱에서 새로고침하면 보여요.', true);
   $('postForm').classList.add('hidden');
   loadPosts();
